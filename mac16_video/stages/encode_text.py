@@ -9,6 +9,7 @@ from mlx_video.models.wan_2.text_encoder import T5SelfAttentionBlock, T5LayerNor
 from mlx_video.models.wan_2 import utils as wan_utils
 
 from mac16_video.core.memory import peak_gb, reset_peak
+from mac16_video.core.norandom import NoRandomInit
 
 CACHE = Path(os.environ.get("MAC16_CACHE", Path.home() / ".cache/mac16-video/t5"))
 
@@ -32,14 +33,16 @@ def _encode(enc, ids, mask):
         p = f"blocks.{i}."
         keys = [k for k in w if k.startswith(p)]
         bw = [(k[len(p):], w.pop(k).astype(mx.float32)) for k in keys]
-        blk = T5SelfAttentionBlock(c.t5_dim, c.t5_dim_attn, c.t5_dim_ffn,
-                                   c.t5_num_heads, c.t5_num_buckets, False)
+        with NoRandomInit():  # random init would shift the seed's noise only on T5 cache misses
+            blk = T5SelfAttentionBlock(c.t5_dim, c.t5_dim_attn, c.t5_dim_ffn,
+                                       c.t5_num_heads, c.t5_num_buckets, False)
         blk.load_weights(bw)
         x = blk(x, mask=mask, pos_bias=None)
         mx.eval(x)
         del blk, bw
         mx.clear_cache()
-    norm = T5LayerNorm(c.t5_dim)
+    with NoRandomInit():
+        norm = T5LayerNorm(c.t5_dim)
     norm.load_weights([("weight", w.pop("norm.weight").astype(mx.float32))])
     x = norm(x)
     mx.eval(x)

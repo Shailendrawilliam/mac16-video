@@ -35,11 +35,23 @@ def _defaults():
 
 
 PRESETS = {
-    # measured on M5 16 GB: 704x1280, 41f -> 2.7 min, 13.4 GB. Turbo breaks faces/hands at 480p.
+    # M5 16 GB, 704x1280, 41f, tiny VAE + 0.5 GB cache cap: 79 s, 10.15 GB. Turbo breaks faces/hands at 480p.
     "turbo720": {"--model-dir": os.environ.get("MAC16_TURBO_MODEL", "./wan22-5b-turbo-q8"),
                  "--width": "704", "--height": "1280", "--num-frames": "41",
                  "--steps": "4", "--guide-scale": "1"},
+    # same, Q4 DiT (scripts/requant_q4.py from Q8): 73 s, 7.8 GB. Faces clean; motion differs from Q8.
+    "turbo720q4": {"--model-dir": os.environ.get("MAC16_TURBO_Q4_MODEL", "./wan22-5b-turbo-q4"),
+                   "--width": "704", "--height": "1280", "--num-frames": "41",
+                   "--steps": "4", "--guide-scale": "1"},
     # base Wan2.2 5B: 480x832, 41f, 20 steps -> 8.5 min. Fallback when Turbo misbehaves.
+    # Wan2.2 I2V-A14B, Lightning 4-step LoRA merged, Q8 (Q4 only ~5% faster), block-streamed (scripts/convert_a14b_gguf.py).
+    # Lightning settings: 4 steps, CFG 1, euler, shift 5 (2 high-noise + 2 low-noise steps).
+    "a14b": {"--model-dir": os.environ.get("MAC16_A14B_MODEL", "./wan22-i2v-a14b-q8"),
+             "--width": "480", "--height": "832", "--num-frames": "41",
+             "--steps": "4", "--guide-scale": "1", "--shift": "5", "--scheduler": "euler"},
+    "a14b-q4": {"--model-dir": os.environ.get("MAC16_A14B_Q4_MODEL", "./wan22-i2v-a14b-q4"),
+                "--width": "480", "--height": "832", "--num-frames": "41",
+                "--steps": "4", "--guide-scale": "1", "--shift": "5", "--scheduler": "euler"},
     "base480": {"--model-dir": os.environ.get("MAC16_I2V_MODEL", "./wan22-5b-q8"),
                 "--width": "480", "--height": "832", "--num-frames": "41", "--steps": "20"},
 }
@@ -102,6 +114,16 @@ def _track(fn):
     return w
 
 
+def _maybe_stream(fn):
+    """Sharded model dir (<name>/base.safetensors + block_NN) -> block-streaming DiT."""
+    def w(path, config, quantization=None, loras=None):
+        from mac16_video.stages import dit_stream
+        if dit_stream.shard_dir(path):
+            return dit_stream.load_streaming(path, config, quantization, loras)
+        return fn(path, config, quantization, loras=loras)
+    return w
+
+
 def _free_models():
     """mlx-video keeps the transformer alive via a loop variable; empty its weights."""
     import gc
@@ -119,15 +141,36 @@ def _free_models():
     print(f"[mac16] transformer weights freed -> active {active_gb():.2f} GB")
 
 
+class _TinyVAE:
+    """Stands in for the 2.6 GB Wan2.2 VAE: generate.py only calls decode_tiled / decode / __call__."""
+    def __init__(self, f):
+        self.decode_tiled = self.decode = f
+
+    def __call__(self, z, *a, **k):
+        return self.decode(z)
+
+
 def _causal_vae(fn):
     def w(path, config=None, *a, **k):
         _free_models()
+        zdim = getattr(config, "vae_z_dim", 16)
+        # Wan2.2: TAEHV tiny decoder by default (35 dB PSNR vs causal, 3 s vs 81 s at 720p/41f)
+        # A14B (dim 5120, Wan2.1 VAE): taew2_1 tiny decoder by default (29.7 dB vs causal, ~2 s)
+        big21 = zdim == 16 and getattr(config, "dim", 0) >= 5120
+        mode = os.environ.get("MAC16_VAE", "tiny" if zdim == 48 or big21 else "causal")
+        if mode in ("tiny", "tiny_super") and zdim == 48:
+            from mac16_video.stages.decode_tiny import decode_tiny
+            print(f"[mac16] tiny VAE decode ({mode}, TAEHV), full VAE not loaded")
+            return _TinyVAE(lambda z, *aa, **kk: decode_tiny(z, mode))
+        if mode == "tiny" and zdim == 16:
+            from mac16_video.stages.decode_tiny import decode_tiny21
+            print("[mac16] tiny VAE decode (taew2_1, TAEHV), full VAE not loaded")
+            return _TinyVAE(lambda z, *aa, **kk: decode_tiny21(z))
         vae = fn(path, config, *a, **k)
-        if os.environ.get("MAC16_VAE", "causal") != "causal":
+        if mode != "causal":
             return vae
         from mac16_video.stages.decode_vae import to_bf16
         dtype = os.environ.get("MAC16_VAE_DTYPE", "bf16")
-        zdim = getattr(config, "vae_z_dim", 16)
         if zdim == 16:
             from mac16_video.stages.decode_vae import decode_causal as dec
         elif zdim == 48:
@@ -168,9 +211,18 @@ def _capture(fn):
 
 def main():
     sys.argv = [sys.argv[0]] + _with_defaults(sys.argv[1:])
+    lim = os.environ.get("MAC16_CACHE_LIMIT_GB", "0.5")
+    if lim is not None:
+        # MLX keeps freed buffers in a cache that counts toward the process footprint
+        (getattr(mx, "set_cache_limit", None) or mx.metal.set_cache_limit)(int(float(lim) * 1e9))
+        print(f"[mac16] MLX buffer cache limit {lim} GB")
+    from mac16_video.stages import dit_lowmem
+    print(f"[mac16] low-memory DiT {dit_lowmem.apply()}")
     gen.load_t5_encoder = et.load_streaming_t5
     gen.encode_text = et.encode_text
-    gen.load_wan_model = _stage("load_wan_model", _track(gen.load_wan_model))
+    gen.load_wan_model = _stage("load_wan_model", _track(_maybe_stream(gen.load_wan_model)))
+    from mac16_video.stages import encode_vae21
+    encode_vae21.apply()  # per-chunk Wan2.1 VAE encode (I2V-A14B conditioning), exact
     gen.load_vae_decoder = _stage("load_vae_decoder",
                                   _capture(_causal_vae(gen.load_vae_decoder)))
     spec = os.environ.get("MAC16_TILING")

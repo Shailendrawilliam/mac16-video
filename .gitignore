@@ -11,3 +11,4 @@ wan22-*/
 turbo_src/
 *.safetensors
 *.pth
+film_out/

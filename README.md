@@ -86,6 +86,65 @@ mac16 --preset base480  --image scene.jpg "..."   # fallback, ~8.5 min
 Turbo weights: `Kijai/WanVideo_comfy` -> `Wan22-Turbo/Wan2_2-TI2V-5B-Turbo_fp16.safetensors`
 (same key layout as the official checkpoint; convert with `mlx_video.models.wan_2.convert --quantize --bits 8`).
 
+## Low-memory pass (Nov 2026) — Turbo 704x1280, 4 steps, M5 16 GB
+
+| | peak footprint | total time |
+|---|---|---|
+| 41f before (Q8, causal VAE) | 13.3 GB | 156 s |
+| 41f `turbo720` (Q8) now | 8.5 GB | ~80 s |
+| 41f `turbo720q4` | 5.9 GB | ~73 s |
+| 81f before (Q8, causal VAE) | 13.3 GB | 327 s |
+| 81f `turbo720q4` | 7.0 GB | ~170 s |
+
+What changed (times vary ±15% with heat on a fanless Air):
+- **Tiny VAE (TAEHV) is the Wan2.2 default**; the 2.6 GB Wan VAE is not loaded. 35 dB PSNR vs causal,
+  decode 81 s -> 1 s. `MAC16_VAE=causal` restores the old decoder.
+- **MLX buffer cache capped at 0.5 GB** (`MAC16_CACHE_LIMIT_GB`): -1.4 GB footprint, ~2 s slower.
+- **Compact timestep modulation** (`stages/dit_lowmem.py`): TI2V gives each token a timestep, and mlx-video
+  built a float32 [L, 6, 3072] tensor (1.36 GB at 81f) per forward and per block. It now runs on the
+  distinct timesteps only. DiT activations 6.5 -> 2.5 GB, **byte-identical video**. `MAC16_DIT_COMPACT=0` disables.
+  `MAC16_DIT_FFN_CHUNKS=4` / `MAC16_DIT_BLOCK_EVAL=1` exist but save <0.2 GB.
+- **Q4 DiT** (`scripts/requant_q4.py wan22-5b-turbo-q8 wan22-5b-turbo-q4`): 5.4 -> 2.95 GB. Faces stay clean,
+  but motion differs from Q8 with the same seed. Opt-in via `--preset turbo720q4`.
+- Attention slicing / tiled VAE were not needed: attention already uses the fused
+  `mx.fast.scaled_dot_product_attention`, and the tiny VAE replaces tiling.
+
+Benchmark: `scripts/bench_opt.sh <label> [flags]`; per-forward DiT memory: `scripts/dit_membench.py`.
+
+## Wan2.2 I2V-A14B (14B, two experts) — block streaming (Nov 2026)
+
+Wan2.2 A14B is two full 14B models (high-noise expert for t >= 900, low-noise below), 27B weights in all.
+mac16 streams them: embeddings/head stay resident (~0.5 GB per expert), each of the 40 transformer blocks
+is loaded from its own file, run, evaluated and dropped. Lightning 4-step LoRA is merged at conversion.
+
+| 480x832, Lightning 4 steps, CFG 1 | peak footprint | total | video |
+|---|---|---|---|
+| `a14b` (Q8), 41 frames | 7.7 GB* | ~7 min | 2.6 s @16 fps |
+| `a14b-q4`, 41 frames | 7.7 GB | ~7-9 min | 2.6 s |
+| `a14b` (Q8), 81 frames | 9.2 GB | ~20.5 min | 5.1 s |
+
+*Measured on Q4 after the frame-split encode fix (encode stage 8.56 -> 6.79 GB); Q8 at 41f was 9.9 GB before it.
+81 frames: 10.1 -> 9.2 GB by keeping each expert unloaded until its first step (text embedding computed, then
+weights dropped; cross-attn K/V built on first use) and freeing it once the next expert starts.
+Reproducibility fix (all models): the streamed T5 used to draw random init values only on a prompt-cache miss,
+so the same prompt + seed gave a different video on its second run. Module construction now never touches
+MLX's RNG (`core/norandom.py`). Block construction never draws from MLX's RNG, so a seed gives the same video with lazy or eager loading
+(streamed and non-streamed runs of the same seed use different noise, since mlx-video draws it after model setup).
+Q4 vs Q8 on 14B: 33.7 dB, same motion and face; Q8 is the default (streaming makes Q8 cost only disk + ~5% time).
+Compared with 5B Turbo (720p) on the same image/prompt/seed, 14B follows motion prompts better (full head turn).
+
+Setup (~33 GB download, resumable):
+```bash
+scripts/download_a14b.sh      # QuantStack Q8_0 GGUF experts + lightx2v Lightning LoRA + taew2_1
+scripts/setup_a14b.sh         # -> wan22-i2v-a14b-q8/ and -q4/ (GGUF -> MLX, LoRA merged, ~1 min/expert)
+mac16 --preset a14b --image scene.jpg "the man turns his head and nods"
+```
+
+Pieces: `stages/dit_stream.py` (streaming model, byte-identical to the normal loader on 5B),
+`scripts/convert_a14b_gguf.py` (exact Q8_0 decode, per-tensor), `stages/encode_vae21.py` (I2V-A14B
+conditioning encode 25.6 -> 6.8 GB: per-chunk/per-op eval + full-res frames one at a time, exact),
+`taew2_1` tiny decoder for Wan2.1 latents (29.7 dB vs causal). K-quant GGUFs (Q4_K_M) are not supported.
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache
@@ -93,7 +152,7 @@ Turbo weights: `Kijai/WanVideo_comfy` -> `Wan22-Turbo/Wan2_2-TI2V-5B-Turbo_fp16.
 - [x] Causal low-memory VAE decode (bf16 default)
 - [x] `mac16` command with sensible defaults
 - [x] Wan2.2 TI2V-5B (text + image to video)
-- [ ] Layer streaming for 14B models
+- [x] Layer streaming for 14B models (Wan2.2 I2V-A14B)
 - [x] 4-step Turbo image-to-video at 720p
 - [ ] Simple UI + job queue for overnight batches
 

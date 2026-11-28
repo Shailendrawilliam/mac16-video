@@ -10,7 +10,7 @@ dependencies = [
     "numpy",
     "imageio",
     "imageio-ffmpeg",
-    "mlx-video @ git+https://github.com/Blaizzy/mlx-video.git",
+    "mlx-video @ git+https://github.com/Blaizzy/mlx-video.git@87db56a51758fefb748a359b90a5283bb8ba4837",
 ]
 
 [project.optional-dependencies]
@@ -19,6 +19,7 @@ convert = ["torch"]
 [project.scripts]
 mac16 = "mac16_video.cli:main"
 mac16-bench = "mac16_video.bench.vae_bench:cli"
+mac16-film = "mac16_video.film.cli:main"
 
 [build-system]
 requires = ["setuptools>=64"]
