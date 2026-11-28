@@ -185,6 +185,14 @@ combinations before spending ~9 min on the 14B. Details: [`benchmarks/hybrid.md`
 Output is bit-identical. Measured on 81f turbo720: +11% time, GPU mean 87 -> 82 °C, but the peak still reaches
 ~98 °C; 500 ms keeps the peak under 92 °C for +36% time. Details: [`benchmarks/cool.md`](benchmarks/cool.md).
 
+## Frame interpolation (`--interpolate`)
+
+`mac16 ... --interpolate` doubles the frames with RIFE 4.25 (own MLX port, MIT weights) on the raw frames before
+encoding: 41f -> 81f. `mac16-post in.mp4 out.mp4 --interpolate` for existing clips. Models: `scripts/download_post_models.sh`.
+Measured: 41f + RIFE = 88 s vs native 81f = 190 s (2.2x faster). Held-out frames: RIFE 34.3 dB / SSIM 0.923
+vs blend 31.2 dB / 0.891. Same fps = 2x slow motion (no new motion); `MAC16_INTERP_FPS=double` keeps duration at 48 fps.
+Details: [`benchmarks/interpolate.md`](benchmarks/interpolate.md).
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache

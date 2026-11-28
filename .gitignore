@@ -13,3 +13,4 @@ turbo_src/
 *.pth
 film_out/
 *.onnx
+weights/

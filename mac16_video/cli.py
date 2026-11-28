@@ -77,7 +77,8 @@ def _with_defaults(argv):
     argv = _apply_preset(argv)
     if "--prompt" not in argv:
         # find the first positional token (not a flag and not a flag's value)
-        bool_flags = {"--no-compile", "--no-negative-prompt", "--debug-latents"}
+        bool_flags = {"--no-compile", "--no-negative-prompt", "--debug-latents",
+                      "--interpolate", "--auto-qa", "--cool", "--draft", "--hybrid"}
         two_value = {"--lora", "--lora-high", "--lora-low"}
         i = 0
         while i < len(argv):
@@ -292,7 +293,8 @@ def _auto_qa(argv):
 
 
 _QA_FLAGS = {"--auto-qa": False, "--qa-threshold": True, "--qa-retries": True,
-             "--qa-max-bad": True, "--qa-ref": True}
+             "--qa-max-bad": True, "--qa-ref": True,
+             "--interpolate": False}  # applied to the final pass only
 
 
 def _draft_frames(final_frames, final_fps=16, draft_fps=24):
@@ -358,6 +360,26 @@ def _final(job):
           f"(draft took {spec.get('draft_seconds', '?')} s)")
 
 
+def _post_flags(argv):
+    """--interpolate (RIFE 4.25, 2x frames): runs on the raw decoded frames before the MP4 encode. MAC16_INTERP_FPS=double keeps the duration
+    (48 fps); default keeps the fps, so motion plays 2x slower."""
+    argv, interp = _pop_flag(argv, "--interpolate", has_value=False)
+    if not interp:
+        return argv
+    from mac16_video.post.cli import process
+    size = None
+    orig = gen.save_video
+
+    def save(frames, output_path, fps=16):
+        frames = process(frames, bool(interp), size)
+        if interp and os.environ.get("MAC16_INTERP_FPS") == "double":
+            fps *= 2
+        return orig(frames, output_path, fps=fps)
+    gen.save_video = save
+    print("[mac16] post: RIFE 2x")
+    return argv
+
+
 def main():
     argv = sys.argv[1:]
     if "--cool" in argv:
@@ -371,6 +393,7 @@ def main():
         return _hybrid(argv)
     if "--auto-qa" in argv:
         return _auto_qa(argv)
+    argv = _post_flags(argv)
     sys.argv = [sys.argv[0]] + _with_defaults(argv)
     lim = os.environ.get("MAC16_CACHE_LIMIT_GB", "0.5")
     if lim is not None:
