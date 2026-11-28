@@ -1,8 +1,11 @@
-"""Quality/speed benchmark for --interpolate (RIFE).
+"""Quality/speed benchmarks for --interpolate (RIFE) and --upscale (Real-ESRGAN).
 
   .venv/bin/python scripts/bench_post.py interp <native_81f.mp4>
       Drop every odd frame of a native 81f render, rebuild them, compare with the real frames.
       Methods: RIFE 4.25, linear blend of neighbours, duplicate previous frame.
+  .venv/bin/python scripts/bench_post.py upscale <native_704x1280.mp4>
+      Downscale to 480x832, upscale back to 704x1280, compare with the originals.
+      Methods: Real-ESRGAN general-x4v3, Lanczos, bicubic.
 Metrics: PSNR (dB), SSIM (Gaussian 11x11, sigma 1.5, on luma), Laplacian-variance sharpness ratio vs reference.
 """
 import sys
@@ -64,5 +67,25 @@ def interp(path):
     return out
 
 
+def upscale(path):
+    from mac16_video.post import esrgan
+    frames, _ = read_video(path)
+    h, w = frames.shape[1:3]
+    small = np.stack([cv2.resize(f, (480, 832), interpolation=cv2.INTER_AREA) for f in frames])
+    print(f"{path}: {len(frames)} frames {w}x{h} -> 480x832 -> {w}x{h}")
+    esrgan.upscale(small[:1], (w, h))  # warm-up
+    t = time.time()
+    up = esrgan.upscale(small, (w, h))
+    secs = time.time() - t
+    report("Real-ESRGAN general-x4v3", up, frames, secs)
+    report("Lanczos", [cv2.resize(f, (w, h), interpolation=cv2.INTER_LANCZOS4) for f in small], frames)
+    report("bicubic", [cv2.resize(f, (w, h), interpolation=cv2.INTER_CUBIC) for f in small], frames)
+    def lanczos_unsharp(f):  # Dodger's compositor: lanczos + ffmpeg unsharp=5:5:0.6
+        l = cv2.resize(f, (w, h), interpolation=cv2.INTER_LANCZOS4).astype(np.float32)
+        return np.clip(l + 0.6 * (l - cv2.blur(l, (5, 5))), 0, 255).astype(np.uint8)
+    report("Lanczos + unsharp 5:5:0.6", [lanczos_unsharp(f) for f in small], frames)
+    return up
+
+
 if __name__ == "__main__":
-    {"interp": interp}[sys.argv[1]](sys.argv[2])
+    {"interp": interp, "upscale": upscale}[sys.argv[1]](sys.argv[2])

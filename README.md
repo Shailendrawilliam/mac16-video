@@ -193,6 +193,15 @@ Measured: 41f + RIFE = 88 s vs native 81f = 190 s (2.2x faster). Held-out frames
 vs blend 31.2 dB / 0.891. Same fps = 2x slow motion (no new motion); `MAC16_INTERP_FPS=double` keeps duration at 48 fps.
 Details: [`benchmarks/interpolate.md`](benchmarks/interpolate.md).
 
+## Super-resolution (`--upscale WxH`)
+
+`mac16 ... --upscale 704x1280` runs Real-ESRGAN general-x4v3 (own MLX port, BSD-3 weights) on the raw frames:
+x4, then area downscale to WxH. `MAC16_UPSCALE_DENOISE` (default 0.2) trades smoothness for texture;
+`MAC16_UPSCALER=lanczos` uses Lanczos + unsharp instead (~free). Also `mac16-post in.mp4 out.mp4 --upscale WxH`.
+Measured (41f): turbo 480x832 + ESRGAN 54 s vs native 704x1280 77 s (-30%); ESRGAN is 484 ms/frame.
+Fidelity (720 -> 480 -> 720): ESRGAN 37.6 dB vs Lanczos+unsharp 41.5 dB at equal sharpness.
+Best use: 480p-native models (a14b). Details: [`benchmarks/upscale.md`](benchmarks/upscale.md).
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache

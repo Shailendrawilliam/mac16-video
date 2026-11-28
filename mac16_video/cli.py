@@ -294,7 +294,7 @@ def _auto_qa(argv):
 
 _QA_FLAGS = {"--auto-qa": False, "--qa-threshold": True, "--qa-retries": True,
              "--qa-max-bad": True, "--qa-ref": True,
-             "--interpolate": False}  # applied to the final pass only
+             "--interpolate": False, "--upscale": True}  # applied to the final pass only
 
 
 def _draft_frames(final_frames, final_fps=16, draft_fps=24):
@@ -361,13 +361,15 @@ def _final(job):
 
 
 def _post_flags(argv):
-    """--interpolate (RIFE 4.25, 2x frames): runs on the raw decoded frames before the MP4 encode. MAC16_INTERP_FPS=double keeps the duration
+    """--interpolate (RIFE 4.25, 2x frames) and --upscale WxH (Real-ESRGAN x4 + area downscale):
+    run on the raw decoded frames before the MP4 encode. MAC16_INTERP_FPS=double keeps the duration
     (48 fps); default keeps the fps, so motion plays 2x slower."""
     argv, interp = _pop_flag(argv, "--interpolate", has_value=False)
-    if not interp:
+    argv, up = _pop_flag(argv, "--upscale")
+    if not interp and not up:
         return argv
-    from mac16_video.post.cli import process
-    size = None
+    from mac16_video.post.cli import parse_size, process
+    size = parse_size(up) if up else None
     orig = gen.save_video
 
     def save(frames, output_path, fps=16):
@@ -376,7 +378,7 @@ def _post_flags(argv):
             fps *= 2
         return orig(frames, output_path, fps=fps)
     gen.save_video = save
-    print("[mac16] post: RIFE 2x")
+    print(f"[mac16] post: {'RIFE 2x ' if interp else ''}{'upscale ' + up if up else ''}")
     return argv
 
 
