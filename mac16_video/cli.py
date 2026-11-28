@@ -15,6 +15,7 @@ import atexit
 import os
 import sys
 import time
+from pathlib import Path
 
 import mlx.core as mx
 import mlx_video.models.wan_2.generate as gen
@@ -209,8 +210,92 @@ def _capture(fn):
     return w
 
 
+def _pop_flag(argv, name, has_value=True, default=None):
+    if name not in argv:
+        return argv, default
+    i = argv.index(name)
+    if not has_value:
+        return argv[:i] + argv[i + 1:], True
+    if i + 1 >= len(argv):
+        raise SystemExit(f"{name} needs a value")
+    return argv[:i] + argv[i + 2:], argv[i + 1]
+
+
+def _set_flag(argv, name, value):
+    argv = list(argv)
+    if name in argv:
+        argv[argv.index(name) + 1] = str(value)
+    else:
+        argv += [name, str(value)]
+    return argv
+
+
+def _flag(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def _run_child(argv):
+    """One generation in a fresh process (clean MLX memory between attempts)."""
+    import subprocess
+    r = subprocess.run([sys.executable, "-m", "mac16_video.cli"] + argv)
+    if r.returncode != 0:
+        raise SystemExit(f"[mac16] generation failed (exit {r.returncode})")
+
+
+def _auto_qa(argv):
+    """--auto-qa: render, score every frame with ArcFace vs. the reference face, re-render with the
+    next seed when too many frames fall below the threshold. Keeps the best attempt if none passes."""
+    import json
+    import random
+    import shutil
+    argv, _ = _pop_flag(argv, "--auto-qa", has_value=False)
+    argv, thr = _pop_flag(argv, "--qa-threshold", default="0.6")
+    argv, retries = _pop_flag(argv, "--qa-retries", default="2")
+    argv, max_bad = _pop_flag(argv, "--qa-max-bad", default="0.1")
+    argv, ref = _pop_flag(argv, "--qa-ref")
+    thr, retries, max_bad = float(thr), int(retries), float(max_bad)
+    argv = _with_defaults(argv)
+    ref = ref or _flag(argv, "--image")
+    if not ref:
+        raise SystemExit("[mac16] --auto-qa needs --image or --qa-ref (the reference face)")
+    from mac16_video.qa import FaceQA, verdict
+    qa = FaceQA(ref)  # fails fast if the reference has no detectable face
+    seed = int(_flag(argv, "--seed") or -1)
+    if seed < 0:
+        seed = random.randint(0, 2**31 - 1)
+    out = Path(_flag(argv, "--output-path"))
+    attempts, best = [], None
+    for k in range(retries + 1):
+        s = seed + k
+        tmp = out.with_name(f"{out.stem}.qa{k}{out.suffix}")
+        print(f"[mac16-qa] attempt {k + 1}/{retries + 1}, seed {s}")
+        _run_child(_set_flag(_set_flag(argv, "--seed", s), "--output-path", tmp))
+        r = verdict(qa.score_video(tmp), thr, max_bad)
+        r.update(seed=s, file=str(tmp))
+        attempts.append(r)
+        print(f"[mac16-qa] seed {s}: {'PASS' if r['passed'] else 'FAIL'} median {r['median']} min {r['min']} "
+              f"bad {r['bad_frames']}/{r['frames']} (no face {r['no_face_frames']}, turned {r['turned_frames']})")
+        if best is None or (r["bad_fraction"], -(r["median"] or 0)) < (best["bad_fraction"], -(best["median"] or 0)):
+            best = r
+        if r["passed"]:
+            break
+    shutil.move(best["file"], out)
+    keep = os.environ.get("MAC16_QA_KEEP") == "1"
+    for r in attempts:
+        if r is not best and not keep and Path(r["file"]).exists():
+            os.remove(r["file"])
+    report = {"output": str(out), "passed": best["passed"], "seed": best["seed"], "reference": ref,
+              "attempts": [{k: v for k, v in r.items() if k != "bad_frame_index"} for r in attempts]}
+    Path(f"{out}.qa.json").write_text(json.dumps(report, indent=2))
+    print(f"[mac16-qa] {'PASSED' if best['passed'] else 'NO ATTEMPT PASSED, kept best'}: seed {best['seed']} "
+          f"-> {out} (report {out}.qa.json)")
+
+
 def main():
-    sys.argv = [sys.argv[0]] + _with_defaults(sys.argv[1:])
+    argv = sys.argv[1:]
+    if "--auto-qa" in argv:
+        return _auto_qa(argv)
+    sys.argv = [sys.argv[0]] + _with_defaults(argv)
     lim = os.environ.get("MAC16_CACHE_LIMIT_GB", "0.5")
     if lim is not None:
         # MLX keeps freed buffers in a cache that counts toward the process footprint

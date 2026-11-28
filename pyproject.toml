@@ -21,6 +21,7 @@ mac16 = "mac16_video.cli:main"
 mac16-bench = "mac16_video.bench.vae_bench:cli"
 mac16-film = "mac16_video.film.cli:main"
 mac16-prefetch = "mac16_video.prefetch:main"
+mac16-qa = "mac16_video.qa:main"
 
 [build-system]
 requires = ["setuptools>=64"]

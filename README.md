@@ -145,6 +145,24 @@ Pieces: `stages/dit_stream.py` (streaming model, byte-identical to the normal lo
 conditioning encode 25.6 -> 6.8 GB: per-chunk/per-op eval + full-res frames one at a time, exact),
 `taew2_1` tiny decoder for Wan2.1 latents (29.7 dB vs causal). K-quant GGUFs (Q4_K_M) are not supported.
 
+## Face-consistency auto-QA (`--auto-qa`)
+
+```bash
+scripts/download_qa_models.sh        # ArcFace ResNet100 (ONNX Model Zoo) + YuNet, ~261 MB, CPU only
+mac16 --preset turbo720 --image scene.jpg --auto-qa "the man turns his head and nods"
+mac16-qa --ref scene.jpg clip.mp4    # score existing clips
+```
+
+Every frame is compared with the reference face (`--image`, or `--qa-ref`) by ArcFace cosine similarity.
+A frame is bad below `--qa-threshold` (0.6) or with no face; turned heads (landmark yaw > 0.35) use
+threshold - 0.2, because ArcFace drops to ~0.45 in profile even for the same person. A clip fails when more
+than `--qa-max-bad` (10%) of frames are bad and is re-rendered with seed+1, up to `--qa-retries` (2).
+If no attempt passes, the best one is kept. A report is written to `<output>.qa.json`; `MAC16_QA_KEEP=1` keeps rejected attempts.
+
+Measured (M5): ~45 ms/frame on CPU (~2 s per 41f clip). Same person: median 0.73-0.85, 0 bad frames.
+Other people: median 0.03-0.41, 41/41 bad frames. QA checks identity only, not hands or backgrounds.
+Details: [`benchmarks/auto_qa.md`](benchmarks/auto_qa.md).
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache
