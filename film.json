@@ -1,0 +1,43 @@
+{
+  "title": "Hanuman's Awakening by the Ocean",
+  "aspect": "9:16",
+  "style": "Cinematic mythological epic, 35mm anamorphic lens, golden hour glow with stormy twilight clouds, warm saffron, deep teal ocean, and radiant gold palette",
+  "characters": [
+    {
+      "id": "hanuman",
+      "look": "Powerful divine vanara deity with golden-brown fur, serene expressive face, red vermilion tilak on forehead, wearing an unstitched saffron dhoti with gold embroidery, gold kundala earrings, rudraksha and gold necklaces, long muscular tail gently curved behind"
+    }
+  ],
+  "shots": [
+    {
+      "id": "s1",
+      "duration": 3.5,
+      "characters": [
+        "hanuman"
+      ],
+      "keyframe": "Low-angle full shot, Lord Hanuman seated in meditative padmasana on wet shoreline sand, eyes closed, hands resting in dhyana mudra, ocean waves breaking softly in the background under twilight clouds",
+      "motion": "Hanuman slowly opens his eyes as sea breeze ruffles his saffron sash, while the camera slowly dollies in toward him",
+      "continuity": "First shot: sets the seashore setting, wet sand reflections, golden hour sky, and character costume"
+    },
+    {
+      "id": "s2",
+      "duration": 3.5,
+      "characters": [
+        "hanuman"
+      ],
+      "keyframe": "Low-angle medium-full shot, Hanuman placing his feet onto the wet reflective sand, uncrossing his legs to rise from the shore, ocean spray misting behind him",
+      "motion": "Hanuman smoothly rises to his full standing stature, while the camera steadily tilts upward following his vertical movement",
+      "continuity": "Same wet ocean shore, breaking waves, identical saffron dhoti, golden jewelry, and twilight lighting on Hanuman"
+    },
+    {
+      "id": "s3",
+      "duration": 3.0,
+      "characters": [
+        "hanuman"
+      ],
+      "keyframe": "Medium close-up, heroic low-angle, Hanuman standing tall on the beach with wind blowing his fur and sash, looking towards the horizon",
+      "motion": "Hanuman slowly tilts his head upward with a determined expression to gaze into the vast sky, while the camera executes a gentle slow arc around his side profile",
+      "continuity": "Same coastal environment, wind direction, lighting, and exact facial features and vermilion tilak on Hanuman"
+    }
+  ]
+}
