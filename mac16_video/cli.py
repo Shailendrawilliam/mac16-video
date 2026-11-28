@@ -291,8 +291,80 @@ def _auto_qa(argv):
           f"-> {out} (report {out}.qa.json)")
 
 
+_QA_FLAGS = {"--auto-qa": False, "--qa-threshold": True, "--qa-retries": True,
+             "--qa-max-bad": True, "--qa-ref": True}
+
+
+def _draft_frames(final_frames, final_fps=16, draft_fps=24):
+    """Same clip duration at the draft model's frame rate, rounded to 4n+1."""
+    return 4 * round((final_frames - 1) * draft_fps / final_fps / 4) + 1
+
+
+def _hybrid(argv):
+    """--draft: fast Wan2.2 5B Turbo preview (704x1280) + job file for the 14B final.
+    --hybrid: draft, then the Wan2.2 I2V-A14B final (480x832) of the same image/prompt/seed.
+    --final <job.json>: render the final of an earlier --draft."""
+    import json
+    import random
+    draft_only = "--draft" in argv
+    argv, _ = _pop_flag(argv, "--draft", has_value=False)
+    argv, _ = _pop_flag(argv, "--hybrid", has_value=False)
+    argv, final_preset = _pop_flag(argv, "--final-preset", default="a14b")
+    argv, draft_preset = _pop_flag(argv, "--draft-preset", default="turbo720")
+    for bad in ("--preset", "--width", "--height", "--model-dir"):
+        if bad in argv:
+            raise SystemExit(f"[mac16] {bad} cannot be combined with --draft/--hybrid "
+                             "(use --draft-preset / --final-preset)")
+    if "--image" not in argv:
+        raise SystemExit("[mac16] --draft/--hybrid need --image (the 14B final is image-to-video)")
+    qa = []
+    for name, has_value in _QA_FLAGS.items():  # QA applies to the final only
+        argv, v = _pop_flag(argv, name, has_value)
+        if v:
+            qa += [name] if not has_value else [name, v]
+    argv, frames = _pop_flag(argv, "--num-frames", default=PRESETS[final_preset]["--num-frames"])
+    argv, out = _pop_flag(argv, "--output-path", default=f"mac16_{time.strftime('%Y%m%d_%H%M%S')}.mp4")
+    argv, seed = _pop_flag(argv, "--seed", default="-1")
+    seed = int(seed) if int(seed) >= 0 else random.randint(0, 2**31 - 1)
+    out = Path(out)
+    draft_out = out.with_name(f"{out.stem}_draft{out.suffix}")
+    fps = (16, 24)  # 14B final, 5B draft
+    dframes = _draft_frames(int(frames), *fps)
+    draft_argv = argv + ["--preset", draft_preset, "--num-frames", str(dframes),
+                         "--seed", str(seed), "--output-path", str(draft_out)]
+    final_argv = argv + ["--preset", final_preset, "--num-frames", str(frames),
+                         "--seed", str(seed), "--output-path", str(out)] + qa
+    print(f"[mac16] draft: {draft_preset} {dframes}f ({(dframes - 1) / fps[1]:.1f} s) -> {draft_out}")
+    t = time.time()
+    _run_child(draft_argv)
+    t_draft = time.time() - t
+    job = Path(f"{draft_out}.final.json")
+    job.write_text(json.dumps({"argv": final_argv, "draft": str(draft_out), "draft_seconds": round(t_draft, 1)}, indent=2))
+    print(f"[mac16] draft ready in {t_draft:.0f} s: {draft_out}")
+    if draft_only:
+        print(f"[mac16] render the 14B final later with: mac16 --final {job}")
+        return
+    _final(job)
+
+
+def _final(job):
+    import json
+    spec = json.loads(Path(job).read_text())
+    print(f"[mac16] final: {_flag(spec['argv'], '--preset')} {_flag(spec['argv'], '--num-frames')}f "
+          f"-> {_flag(spec['argv'], '--output-path')}")
+    t = time.time()
+    _run_child(spec["argv"])
+    print(f"[mac16] final ready in {time.time() - t:.0f} s: {_flag(spec['argv'], '--output-path')} "
+          f"(draft took {spec.get('draft_seconds', '?')} s)")
+
+
 def main():
     argv = sys.argv[1:]
+    if "--final" in argv:
+        _, job = _pop_flag(argv, "--final")
+        return _final(job)
+    if "--draft" in argv or "--hybrid" in argv:
+        return _hybrid(argv)
     if "--auto-qa" in argv:
         return _auto_qa(argv)
     sys.argv = [sys.argv[0]] + _with_defaults(argv)

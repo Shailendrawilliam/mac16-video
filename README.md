@@ -163,6 +163,22 @@ Measured (M5): ~45 ms/frame on CPU (~2 s per 41f clip). Same person: median 0.73
 Other people: median 0.03-0.41, 41/41 bad frames. QA checks identity only, not hands or backgrounds.
 Details: [`benchmarks/auto_qa.md`](benchmarks/auto_qa.md).
 
+## Hybrid draft -> final (`--draft`, `--hybrid`)
+
+```bash
+mac16 --draft  --image scene.jpg "prompt"   # 5B Turbo preview only (~2 min) + <out>_draft.mp4.final.json
+mac16 --final  out_draft.mp4.final.json     # later (e.g. overnight): the 14B final of that draft
+mac16 --hybrid --image scene.jpg "prompt"   # draft, then 14B final, one command
+```
+
+Draft = `turbo720` (704x1280, 24 fps), final = `a14b` (480x832, 16 fps); change with `--draft-preset` /
+`--final-preset`. `--num-frames` sets the final; the draft gets the same duration (41f final -> 61f draft).
+Same image, prompt and seed for both. `--auto-qa` flags apply to the final.
+
+Measured (M5, 41f final): draft 125 s, final 531 s, total 659 s. The draft shows framing, lighting,
+identity and the rough action; exact motion differs (different model). Use it to reject bad image/prompt
+combinations before spending ~9 min on the 14B. Details: [`benchmarks/hybrid.md`](benchmarks/hybrid.md).
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache
