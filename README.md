@@ -179,6 +179,12 @@ Measured (M5, 41f final): draft 125 s, final 531 s, total 659 s. The draft shows
 identity and the rough action; exact motion differs (different model). Use it to reject bad image/prompt
 combinations before spending ~9 min on the 14B. Details: [`benchmarks/hybrid.md`](benchmarks/hybrid.md).
 
+## Throttled mode (`--cool`)
+
+`mac16 --cool ...` evaluates every DiT block and pauses 15 ms after it (`MAC16_COOL_MS` sets another pause).
+Output is bit-identical. Measured on 81f turbo720: +11% time, GPU mean 87 -> 82 °C, but the peak still reaches
+~98 °C; 500 ms keeps the peak under 92 °C for +36% time. Details: [`benchmarks/cool.md`](benchmarks/cool.md).
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache

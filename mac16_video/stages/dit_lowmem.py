@@ -8,10 +8,12 @@ It only holds a few distinct values (first-frame tokens t=0, the rest t=step), s
               contiguous token run (broadcast [1, 1, dim]). Elementwise math is identical.
   ffn_chunks  run each block's FFN over N token chunks (fc1 output is [L, 14336]).
   block_eval  mx.eval the residual after every block so the lazy graph stays one block deep.
+  cool_ms     (MAC16_COOL_MS / --cool) eval + sleep this many ms after every block to cut GPU duty cycle.
 
 apply() is idempotent; options come from args or MAC16_DIT_* env vars.
 """
 import os
+import time
 
 import mlx.core as mx
 import numpy as np
@@ -84,8 +86,10 @@ def _block_call(orig):
             y = _ffn(self.ffn, x_mod)
             del x_mod
             x = _seg2(x, y, lambda r: m(None, 5, r), seg)
-        if _OPTS.get("block_eval"):
+        if _OPTS.get("block_eval") or _OPTS.get("cool_ms"):
             mx.eval(x)
+        if _OPTS.get("cool_ms"):
+            time.sleep(_OPTS["cool_ms"] / 1000)
         return x
     return call
 
@@ -135,12 +139,13 @@ def _model_call(orig):
     return call
 
 
-def apply(compact_e=None, ffn_chunks=None, block_eval=None):
+def apply(compact_e=None, ffn_chunks=None, block_eval=None, cool_ms=None):
     global _APPLIED
     env = os.environ.get
     _OPTS["compact_e"] = compact_e if compact_e is not None else env("MAC16_DIT_COMPACT", "1") == "1"
     _OPTS["ffn_chunks"] = ffn_chunks if ffn_chunks is not None else int(env("MAC16_DIT_FFN_CHUNKS", "0"))
     _OPTS["block_eval"] = block_eval if block_eval is not None else env("MAC16_DIT_BLOCK_EVAL", "0") == "1"
+    _OPTS["cool_ms"] = cool_ms if cool_ms is not None else float(env("MAC16_COOL_MS", "0"))
     if not _APPLIED:
         from mlx_video.models.wan_2 import wan_2, transformer
         wan_2.WanModel.__call__ = _model_call(wan_2.WanModel.__call__)

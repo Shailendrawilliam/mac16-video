@@ -360,6 +360,10 @@ def _final(job):
 
 def main():
     argv = sys.argv[1:]
+    if "--cool" in argv:
+        argv, _ = _pop_flag(argv, "--cool", has_value=False)
+        os.environ.setdefault("MAC16_COOL_MS", "15")
+        print(f"[mac16] cool mode: {os.environ['MAC16_COOL_MS']} ms pause after every DiT block")
     if "--final" in argv:
         _, job = _pop_flag(argv, "--final")
         return _final(job)
