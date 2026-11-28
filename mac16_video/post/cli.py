@@ -40,6 +40,16 @@ def read_video(path):
     return np.stack(frames), fps
 
 
+def write_video(frames, path, fps):
+    """Like mlx-video's save_video (libx264, imageio quality 8), but macro_block_size=1: imageio otherwise
+    resizes to multiples of 16 (1080x1920 -> 1088x1920, slightly stretched). H.264 only needs even sizes."""
+    import imageio
+    w = imageio.get_writer(str(path), fps=fps, codec="libx264", quality=8, macro_block_size=1)
+    for f in frames:
+        w.append_data(f)
+    w.close()
+
+
 def lanczos_unsharp(frames, size):
     """Lanczos resize + unsharp mask (5x5 box, amount 0.6): Dodger's compositor upscale, ~ms per frame."""
     out = []
@@ -81,8 +91,7 @@ def main():
         raise SystemExit("nothing to do: pass --interpolate and/or --upscale")
     frames, fps = read_video(a.input)
     frames = process(frames, a.interpolate, parse_size(a.upscale) if a.upscale else None)
-    from mlx_video.models.wan_2.postprocess import save_video
-    save_video(frames, a.output, fps=a.fps or fps)
+    write_video(frames, a.output, fps=a.fps or fps)
     print(f"[mac16-post] {len(frames)} frames {frames.shape[2]}x{frames.shape[1]} @ {a.fps or fps:g} fps -> {a.output}")
 
 

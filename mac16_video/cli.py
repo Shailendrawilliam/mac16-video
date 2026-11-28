@@ -368,15 +368,14 @@ def _post_flags(argv):
     argv, up = _pop_flag(argv, "--upscale")
     if not interp and not up:
         return argv
-    from mac16_video.post.cli import parse_size, process
+    from mac16_video.post.cli import parse_size, process, write_video
     size = parse_size(up) if up else None
-    orig = gen.save_video
 
     def save(frames, output_path, fps=16):
         frames = process(frames, bool(interp), size)
         if interp and os.environ.get("MAC16_INTERP_FPS") == "double":
             fps *= 2
-        return orig(frames, output_path, fps=fps)
+        return write_video(frames, output_path, fps)
     gen.save_video = save
     print(f"[mac16] post: {'RIFE 2x ' if interp else ''}{'upscale ' + up if up else ''}")
     return argv
