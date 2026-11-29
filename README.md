@@ -202,6 +202,19 @@ Measured (41f): turbo 480x832 + ESRGAN 54 s vs native 704x1280 77 s (-30%); ESRG
 Fidelity (720 -> 480 -> 720): ESRGAN 37.6 dB vs Lanczos+unsharp 41.5 dB at equal sharpness.
 Best use: 480p-native models (a14b). Details: [`benchmarks/upscale.md`](benchmarks/upscale.md).
 
+## Overnight batches (`mac16-batch`)
+
+```bash
+mac16-batch jobs.json            # sequential, under caffeinate -dims, --cool added to every job
+mac16-batch jobs.json --resume   # skip jobs whose output exists; --no-cool for full speed
+```
+
+`jobs.json` is an array of `{"image", "prompt", "output", "flags"}` (`image` optional, `flags` a list or a
+string; relative paths are relative to `jobs.json`). Each job runs in its own process with its log in
+`<output>.log`; a failed job is recorded and the batch continues. `batch_report.json` (rewritten after every job)
+holds pass/fail, seconds, exit code, the last log lines of failures and, for `--auto-qa` jobs, the ArcFace scores
+from `<output>.qa.json`. Exit code 1 if any job failed.
+
 ## Roadmap
 
 - [x] Streaming T5 encoder + prompt cache
